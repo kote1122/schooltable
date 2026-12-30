@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>საგაკვეთილო ცხრილის გენერატორი — გუბის საჯარო სკოლა</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Noto Sans Georgian', system-ui, -apple-system, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+    .grid-table th, .grid-table td {
+      border: 1px solid #cbd5e1;
+      text-align: center;
+      vertical-align: middle;
+    }
+    .grid-cell {
+      min-width: 68px;
+      height: 44px;
+      cursor: pointer;
+      transition: background-color 0.15s;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .grid-cell:hover:not(.readonly-cell) {
+      background-color: #e0e7ff;
+    }
+    .cell-conflict {
+      background-color: #fee2e2 !important;
+      border: 2px solid #dc2626 !important;
+      color: #991b1b !important;
+    }
+    .cell-constraint {
+      background: repeating-linear-gradient(
+        45deg,
+        #f1f5f9,
+        #f1f5f9 6px,
+        #e2e8f0 6px,
+        #e2e8f0 12px
+      ) !important;
+      color: #64748b;
+    }
+    .cell-complex {
+      background-color: #e0f2fe;
+      color: #0369a1;
+    }
+    .cell-parallel {
+      background-color: #fef3c7;
+      color: #b45309;
+    }
+    .readonly-cell {
+      cursor: default !important;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; }
+      .grid-table th, .grid-table td { border: 1px solid #000 !important; color: #000 !important; background: #fff !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ავტორიზაციის მოდალი -->
+  <div id="auth-overlay" class="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 md:p-8 border border-slate-200">
+      <div class="text-center mb-6">
+        <div class="w-12 h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center mx-auto mb-3 text-2xl font-bold">
+          ⊞
+        </div>
+        <h1 class="text-xl font-bold text-slate-900">საგაკვეთილო ცხრილი</h1>
+        <p class="text-sm text-slate-500 mt-1">გუბის საჯარო სკოლა</p>
+      </div>
+
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">შეიყვანეთ პაროლი</label>
+          <input
+            type="password"
+            id="login-password"
+            placeholder="ადმინის ან მასწავლებლის პაროლი"
+            class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+            required
+          />
+        </div>
+        <div id="login-error" class="hidden text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-2.5"></div>
+        <button
+          type="submit"
+          id="login-btn"
+          class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl transition flex items-center justify-center gap-2"
+        >
+          შესვლა
+        </button>
+      </form>
+      <p class="text-xs text-slate-400 text-center mt-4">
+        ადმინის პაროლით იხსნება რედაქტირების პანელი, მასწავლებლის პაროლით — მხოლოდ სანახავი რეჟიმი.
+      </p>
+    </div>
+  </div>
+
+  <!-- ზედა პანელი -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 no-print">
+    <div class="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold">⊞</div>
+        <div>
+          <div class="font-bold text-slate-900 leading-tight" id="school-name-display">გუბის საჯარო სკოლა</div>
+          <div class="text-xs text-slate-500 flex items-center gap-2">
+            <span>საგაკვეთილო ცხრილი</span>
+            <span id="role-badge" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600">...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button onclick="generateTimetable()" class="admin-only px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition">
+          ⚡ გენერაცია
+        </button>
+        <button onclick="saveToGoogleSheet()" id="save-sheet-btn" class="admin-only px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
+          ☁ შენახვა Sheet-ში
+        </button>
+        <button onclick="undoAction()" id="undo-btn" disabled class="admin-only px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 text-sm font-medium transition">
+          ↩ უკან
+        </button>
+        <button onclick="openFullscreenClasses()" class="px-3 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-sm font-medium transition">
+          ⛶ კლასები მთელ ეკრანზე
+        </button>
+        <button onclick="exportCSV()" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition">
+          ⬇ Excel (CSV)
+        </button>
+        <button onclick="window.print()" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition">
+          🖨 ბეჭდვა
+        </button>
+        <button onclick="logout()" class="px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium transition">
+          გასვლა
+        </button>
+      </div>
+    </div>
+
+    <!-- ტაბები -->
+    <div class="max-w-[1600px] mx-auto px-4 flex gap-1 overflow-x-auto border-t border-slate-100">
+      <button onclick="switchTab('grid')" id="tab-grid" class="tab-btn px-4 py-2.5 text-sm font-semibold border-b-2 border-indigo-600 text-indigo-600 whitespace-nowrap">
+        მთავარი ცხრილი
+      </button>
+      <button onclick="switchTab('classes-view')" id="tab-classes-view" class="tab-btn px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">
+        კლასების ხედი
+      </button>
+      <button onclick="switchTab('teachers')" id="tab-teachers" class="admin-only tab-btn px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">
+        მასწავლებლები და საგნები
+      </button>
+      <button onclick="switchTab('complexes')" id="tab-complexes" class="admin-only tab-btn px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">
+        კლასკომპლექტები
+      </button>
+      <button onclick="switchTab('workload')" id="tab-workload" class="admin-only tab-btn px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">
+        სასწავლო გეგმა (დატვირთვა)
+      </button>
+      <button onclick="switchTab('parallel')" id="tab-parallel" class="admin-only tab-btn px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">
+        გაყოფილი ჯგუფები
+      </button>
+    </div>
+  </header>
+
+  <!-- შეტყობინებების ზოლი -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium"></div>
+
+  <main class="max-w-[1600px] mx-auto w-full p-4 flex-1">
+    <!-- კონფლიქტების ბანერი -->
+    <div id="conflict-banner" class="hidden mb-4 bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-800 no-print"></div>
+
+    <!-- ტაბი 1: მთავარი ცხრილი (Master Grid) -->
+    <section id="section-grid" class="tab-section">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 no-print">
+        <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-white border border-slate-300 inline-block"></span> ჩვეულებრივი</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-sky-100 border border-sky-300 inline-block"></span> კლასკომპლექტი</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-100 border border-amber-300 inline-block"></span> გაყოფილი ჯგუფი</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-red-100 border border-red-500 inline-block"></span> კონფლიქტი</span>
+        </div>
+        <button onclick="toggleConstraintMode()" id="constraint-mode-btn" class="admin-only px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">
+          🚫 შეზღუდვების მონიშვნა: გამორთულია
+        </button>
+      </div>
+
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
+        <table id="master-grid-table" class="grid-table w-full border-collapse"></table>
+      </div>
+    </section>
+
+    <!-- ტაბი 2: კლასების ხედი -->
+    <section id="section-classes-view" class="tab-section hidden">
+      <div id="classes-view-container" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- ტაბი 3: მასწავლებლები -->
+    <section id="section-teachers" class="tab-section hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm h-fit">
+          <h2 class="font-bold text-slate-900 mb-3">ახალი მასწავლებელი</h2>
+          <div class="space-y-3">
+            <input id="new-teacher-name" type="text" placeholder="სახელი და გვარი" class="w-full px-3 py-2 border rounded-lg text-sm" />
+            <input id="new-teacher-subjects" type="text" placeholder="საგნები (მძიმით გამოყოფილი)" class="w-full px-3 py-2 border rounded-lg text-sm" />
+            <button onclick="addTeacher()" class="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold">
+              + დამატება
+            </button>
+          </div>
+        </div>
+        <div class="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="font-bold text-slate-900 mb-3">მასწავლებლების სია</h2>
+          <div id="teachers-list" class="space-y-3"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ტაბი 4: კლასები და კლასკომპლექტები -->
+    <section id="section-complexes" class="tab-section hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-5 h-fit">
+          <div>
+            <h2 class="font-bold text-slate-900 mb-2">კლასის დამატება</h2>
+            <div class="flex gap-2">
+              <input id="new-class-name" type="text" placeholder="მაგ: VII" class="flex-1 px-3 py-2 border rounded-lg text-sm" />
+              <button onclick="addClass()" class="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold">+</button>
+            </div>
+            <div id="classes-chips" class="flex flex-wrap gap-1.5 mt-3"></div>
+          </div>
+
+          <hr />
+
+          <div>
+            <h2 class="font-bold text-slate-900 mb-2">ახალი კლასკომპლექტი</h2>
+            <div class="space-y-3">
+              <input id="new-complex-name" type="text" placeholder="სახელი (მაგ: I-II კომპლექტი)" class="w-full px-3 py-2 border rounded-lg text-sm" />
+              <div>
+                <div class="text-xs text-slate-500 mb-1">აირჩიეთ კლასები:</div>
+                <div id="complex-classes-checkboxes" class="flex flex-wrap gap-2"></div>
+              </div>
+              <select id="new-complex-mode" class="w-full px-3 py-2 border rounded-lg text-sm">
+                <option value="all">ყველა საგანი (სრული კომპლექტი)</option>
+                <option value="only">მხოლოდ ერთ საგანში</option>
+                <option value="except">ყველა საგანი, გარდა არჩეულისა</option>
+              </select>
+              <input id="new-complex-subjects" type="text" placeholder="საგანი/საგნები მძიმით (მაგ: მათემატიკა, ქართული)" class="w-full px-3 py-2 border rounded-lg text-sm" />
+              <button onclick="addComplex()" class="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold">
+                + კომპლექტის დამატება
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="font-bold text-slate-900 mb-3">არსებული კლასკომპლექტები</h2>
+          <div id="complexes-list" class="space-y-3"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ტაბი 5: სასწავლო გეგმა (დატვირთვა) -->
+    <section id="section-workload" class="tab-section hidden">
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm mb-6">
+        <h2 class="font-bold text-slate-900 mb-3">დატვირთვის დამატება</h2>
+        <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
+          <select id="wl-teacher" onchange="updateWorkloadSubjects()" class="px-3 py-2 border rounded-lg text-sm"></select>
+          <select id="wl-subject" class="px-3 py-2 border rounded-lg text-sm"></select>
+          <select id="wl-target" class="px-3 py-2 border rounded-lg text-sm"></select>
+          <input id="wl-hours" type="number" min="1" max="10" value="2" class="px-3 py-2 border rounded-lg text-sm" placeholder="საათი/კვირა" />
+          <button onclick="addWorkload()" class="py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold">
+            + დამატება
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <h2 class="font-bold text-slate-900 mb-3">საათობრივი დატვირთვა</h2>
+        <table class="w-full text-sm text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-50 border-b">
+              <th class="p-2.5">მასწავლებელი</th>
+              <th class="p-2.5">საგანი</th>
+              <th class="p-2.5">კლასი / კომპლექტი</th>
+              <th class="p-2.5">საათი / კვირა</th>
+              <th class="p-2.5 text-right">მოქმედება</th>
+            </tr>
+          </thead>
+          <tbody id="workload-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ტაბი 6: გაყოფილი ჯგუფები (პარალელური) -->
+    <section id="section-parallel" class="tab-section hidden">
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm mb-6">
+        <h2 class="font-bold text-slate-900 mb-3">პარალელური / გაყოფილი ჯგუფის დამატება (მაგ: გერმანული და რუსული)</h2>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <select id="par-class" class="px-3 py-2 border rounded-lg text-sm"></select>
+          <input id="par-group-a" type="text" placeholder="ჯგუფი 1 (მაგ: გერმანული)" class="px-3 py-2 border rounded-lg text-sm" />
+          <input id="par-group-b" type="text" placeholder="ჯგუფი 2 (მაგ: რუსული)" class="px-3 py-2 border rounded-lg text-sm" />
+          <input id="par-hours" type="number" min="1" max="6" value="2" class="px-3 py-2 border rounded-lg text-sm" placeholder="საათი" />
+        </div>
+        <button onclick="addParallelGroup()" class="mt-3 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-sm font-semibold">
+          + პარალელური ჯგუფის დამატება
+        </button>
+      </div>
+      <div id="parallel-list" class="space-y-2"></div>
+    </section>
+  </main>
+
+  <!-- უჯრის რედაქტირების მოდალი -->
+  <div id="cell-modal" class="fixed inset-0 z-50 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl">
+      <h3 class="font-bold text-slate-900 mb-1" id="cell-modal-title">გაკვეთილის არჩევა</h3>
+      <p class="text-xs text-slate-500 mb-4" id="cell-modal-subtitle"></p>
+      <select id="cell-modal-select" class="w-full px-3 py-2 border rounded-lg text-sm mb-4"></select>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeCellModal()" class="px-3 py-2 rounded-lg border text-sm">გაუქმება</button>
+        <button onclick="saveCellModal()" class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold">შენახვა</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- სრულეკრანიანი კლასების მოდალი -->
+  <div id="fullscreen-modal" class="fixed inset-0 z-50 hidden bg-white overflow-y-auto p-6">
+    <div class="flex items-center justify-between mb-4 pb-3 border-b">
+      <h2 class="text-xl font-bold text-slate-900">საგაკვეთილო ცხრილი — კლასების მიხედვით</h2>
+      <div class="flex gap-2">
+        <button onclick="window.print()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-sm font-medium">🖨 ბეჭდვა</button>
+        <button onclick="closeFullscreenClasses()" class="px-4 py-1.5 rounded-lg bg-red-600 text-white text-sm font-semibold">დახურვა</button>
+      </div>
+    </div>
+    <div id="fullscreen-classes-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+  </div>
+
+  <script>
+    // ✅ შენი Google Apps Script Web App ბმული
+    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwQxNx5dOwtSqlxCDUOtm6wSJJpIGFYnhgiYAilsDFkqDM7q8wloPIr5Zm_3xzho9s/exec';
+
+    const DAYS = ['ორშაბათი', 'სამშაბათი', 'ოთხშაბათი', 'ხუთშაბათი', 'პარასკევი'];
+    const PERIODS = [1, 2, 3, 4, 5, 6, 7];
+
+    let currentRole = null; // 'admin' ან 'teacher'
+    let currentPassword = '';
+    let constraintMode = false;
+    let historyStack = [];
+    let editingCell = null;
+
+    let state = {
+      schoolName: 'გუბის საჯარო სკოლა',
+      classes: ['I', 'II', 'III', 'IV', 'V', 'VI'],
+      teachers: [
+        { id: 't1', name: 'კოტე რამინაშვილი', subjects: ['მათემატიკა', 'კომპიუტერული ტექნოლოგიები', 'რობოტიკა / STEM'] },
+        { id: 't2', name: 'ნინო ბერიძე', subjects: ['ქართული ენა და ლიტერატურა'] },
+        { id: 't3', name: 'ეკა კალანდაძე', subjects: ['გერმანული ენა'] },
+        { id: 't4', name: 'დავით ნიკოლაიშვილი', subjects: ['რუსული ენა'] }
+      ],
+      complexes: [
+        { id: 'c1', name: 'I-II კომპლექტი', classes: ['I', 'II'], mode: 'except', subjects: ['მათემატიკა', 'ქართული ენა და ლიტერატურა'] },
+        { id: 'c2', name: 'V-VI (კომპ. ტექ)', classes: ['V', 'VI'], mode: 'only', subjects: ['კომპიუტერული ტექნოლოგიები'] }
+      ],
+      workload: [
+        { id: 'w1', teacherId: 't1', subject: 'მათემატიკა', target: 'I', hours: 4 },
+        { id: 'w2', teacherId: 't1', subject: 'კომპიუტერული ტექნოლოგიები', target: 'V-VI (კომპ. ტექ)', hours: 2 },
+        { id: 'w3', teacherId: 't2', subject: 'ქართული ენა და ლიტერატურა', target: 'I', hours: 5 }
+      ],
+      parallel: [
+        { id: 'p1', className: 'V', groupA: 'გერმანული ენა', groupB: 'რუსული ენა', hours: 2 }
+      ],
+      constraints: {}, // key: teacherId_dayIdx_period => true
+      timetable: {}    // key: teacherId_subject_dayIdx_period => targetLabel
+    };
+
+    // --- ავტორიზაცია ---
+    document.getElementById('login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pass = document.getElementById('login-password').value.trim();
+      const errEl = document.getElementById('login-error');
+      const btn = document.getElementById('login-btn');
+
+      errEl.classList.add('hidden');
+      btn.disabled = true;
+      btn.textContent = 'მოწმდება...';
+
+      try {
+        const res = await fetch(SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'login', password: pass })
+        });
+        const data = await res.json();
+
+        if (!data.ok) {
+          errEl.textContent = data.error || 'არასწორი პაროლი!';
+          errEl.classList.remove('hidden');
+          btn.disabled = false;
+          btn.textContent = 'შესვლა';
+          return;
+        }
+
+        currentRole = data.role;
+        currentPassword = pass;
+        if (data.schoolInfo && data.schoolInfo.name) {
+          state.schoolName = data.schoolInfo.name;
+          document.getElementById('school-name-display').textContent = state.schoolName;
+        }
+
+        loadLocalState();
+        applyRolePermissions();
+        document.getElementById('auth-overlay').classList.add('hidden');
+        renderAll();
+        showToast(currentRole === 'admin' ? 'შესული ხართ როგორც ადმინისტრატორი' : 'შესული ხართ მასწავლებლის (მხოლოდ სანახავი) რეჟიმით');
+      } catch (err) {
+        errEl.textContent = 'კავშირის შეცდომა Google Sheet-თან. გადაამოწმეთ ინტერნეტი ან Apps Script-ის უფლება (Anyone).';
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'შესვლა';
+      }
+    });
+
+    function applyRolePermissions() {
+      const badge = document.getElementById('role-badge');
+      const adminEls = document.querySelectorAll('.admin-only');
+      if (currentRole === 'admin') {
+        badge.textContent = 'ადმინი';
+        badge.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700';
+        adminEls.forEach(el => el.classList.remove('hidden'));
+      } else {
+        badge.textContent = 'მხოლოდ ნახვა';
+        badge.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-700';
+        adminEls.forEach(el => el.classList.add('hidden'));
+        switchTab('grid');
+      }
+    }
+
+    function logout() {
+      currentRole = null;
+      currentPassword = '';
+      document.getElementById('login-password').value = '';
+      document.getElementById('auth-overlay').classList.remove('hidden');
+    }
+
+    // --- შენახვა Google Sheet-ში ---
+    async function saveToGoogleSheet() {
+      if (currentRole !== 'admin') return;
+      const btn = document.getElementById('save-sheet-btn');
+      btn.disabled = true;
+      btn.textContent = 'ინახება...';
+
+      const teacherRows = [['ID', 'სახელი და გვარი', 'საგნები', 'შეზღუდვები']];
+      state.teachers.forEach(t => teacherRows.push([t.id, t.name, t.subjects.join(', '), '']));
+
+      const complexRows = [['ID', 'დასახელება', 'კლასები', 'რეჟიმი', 'საგნები']];
+      state.complexes.forEach(c => complexRows.push([c.id, c.name, c.classes.join(', '), c.mode, c.subjects.join(', ')]));
+
+      const workloadRows = [['მასწავლებელი', 'საგანი', 'კლასი / კომპლექტი', 'კვირეული საათი', 'შენიშვნა']];
+      state.workload.forEach(w => {
+        const t = state.teachers.find(x => x.id === w.teacherId);
+        workloadRows.push([t ? t.name : '', w.subject, w.target, w.hours, '']);
+      });
+
+      const ttHeader = ['მასწავლებელი', 'საგანი'];
+      DAYS.forEach(d => PERIODS.forEach(p => ttHeader.push(`${d} ${p}`)));
+      const timetableRows = [ttHeader];
+      state.teachers.forEach(t => {
+        t.subjects.forEach(sub => {
+          const row = [t.name, sub];
+          DAYS.forEach((d, dIdx) => {
+            PERIODS.forEach(p => {
+              const key = `${t.id}_${sub}_${dIdx}_${p}`;
+              row.push(state.timetable[key] || '');
+            });
+          });
+          timetableRows.push(row);
+        });
+      });
+
+      try {
+        const res = await fetch(SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'saveData',
+            password: currentPassword,
+            data: {
+              teachers: teacherRows,
+              complexes: complexRows,
+              workload: workloadRows,
+              timetable: timetableRows
+            }
+          })
+        });
+        const data = await res.json();
+        showToast(data.ok ? '✅ წარმატებით შეინახა Google Sheet-ში!' : ('შეცდომა: ' + data.error));
+      } catch (e) {
+        showToast('❌ ვერ მოხერხდა Google Sheet-თან დაკავშირება');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '☁ შენახვა Sheet-ში';
+      }
+    }
+
+    // --- ლოკალური შენახვა და Undo ---
+    function saveLocalState() {
+      try { localStorage.setItem('gubi_timetable_state_v2', JSON.stringify(state)); } catch (e) {}
+    }
+    function loadLocalState() {
+      try {
+        const raw = localStorage.getItem('gubi_timetable_state_v2');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state = { ...state, ...parsed };
+        }
+      } catch (e) {}
+    }
+    function pushHistory() {
+      historyStack.push(JSON.stringify(state.timetable));
+      if (historyStack.length > 30) historyStack.shift();
+      updateUndoBtn();
+    }
+    function undoAction() {
+      if (historyStack.length === 0) return;
+      state.timetable = JSON.parse(historyStack.pop());
+      updateUndoBtn();
+      saveLocalState();
+      renderAll();
+      showToast('დაბრუნდა წინა ნაბიჯზე');
+    }
+    function updateUndoBtn() {
+      const btn = document.getElementById('undo-btn');
+      if (btn) btn.disabled = historyStack.length === 0;
+    }
+
+    // --- ტაბები ---
+    function switchTab(tab) {
+      document.querySelectorAll('.tab-section').forEach(s => s.classList.add('hidden'));
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.classList.remove('border-indigo-600', 'text-indigo-600', 'font-semibold');
+        b.classList.add('border-transparent', 'text-slate-600');
+      });
+      const sec = document.getElementById(`section-${tab}`);
+      const btn = document.getElementById(`tab-${tab}`);
+      if (sec) sec.classList.remove('hidden');
+      if (btn) {
+        btn.classList.add('border-indigo-600', 'text-indigo-600', 'font-semibold');
+        btn.classList.remove('border-transparent', 'text-slate-600');
+      }
+      if (tab === 'classes-view') renderClassesView('classes-view-container');
+      if (tab === 'workload') updateWorkloadDropdowns();
+      if (tab === 'parallel') updateParallelDropdowns();
+    }
+
+    // --- კონფლიქტების დეტექტორი ---
+    function detectConflicts() {
+      const conflictKeys = new Set();
+      const messages = [];
+
+      DAYS.forEach((day, dIdx) => {
+        PERIODS.forEach(p => {
+          const teacherUsed = {};
+          const classUsed = {};
+
+          state.teachers.forEach(t => {
+            t.subjects.forEach(sub => {
+              const key = `${t.id}_${sub}_${dIdx}_${p}`;
+              const val = state.timetable[key];
+              if (!val) return;
+
+              if (state.constraints[`${t.id}_${dIdx}_${p}`]) {
+                conflictKeys.add(key);
+                messages.push(`${t.name}: შეზღუდული დრო (${day}, მე-${p} გაკვ.)`);
+              }
+
+              if (teacherUsed[t.id]) {
+                conflictKeys.add(key);
+                conflictKeys.add(teacherUsed[t.id]);
+                messages.push(`${t.name}: გადაფარვა (${day}, მე-${p} გაკვ.)`);
+              } else {
+                teacherUsed[t.id] = key;
+              }
+
+              const classes = getConstituentClasses(val);
+              classes.forEach(cls => {
+                if (classUsed[cls]) {
+                  conflictKeys.add(key);
+                  conflictKeys.add(classUsed[cls]);
+                  messages.push(`${cls} კლასი: გადაფარვა (${day}, მე-${p} გაკვ.)`);
+                } else {
+                  classUsed[cls] = key;
+                }
+              });
+            });
+          });
+        });
+      });
+
+      const banner = document.getElementById('conflict-banner');
+      if (messages.length > 0) {
+        banner.classList.remove('hidden');
+        banner.innerHTML = `<strong>⚠ აღმოჩენილია ${messages.length} კონფლიქტი:</strong><br>` + [...new Set(messages)].slice(0, 6).join(' • ');
+      } else {
+        banner.classList.add('hidden');
+      }
+      return conflictKeys;
+    }
+
+    function getConstituentClasses(label) {
+      const cx = state.complexes.find(c => c.name === label);
+      if (cx) return cx.classes;
+      if (label.includes('+')) return label.split('+').map(s => s.trim());
+      return [label];
+    }
+
+    function getTeacherRemainingHours(teacherId) {
+      const planned = state.workload.filter(w => w.teacherId === teacherId).reduce((sum, w) => sum + Number(w.hours || 0), 0);
+      let placed = 0;
+      Object.keys(state.timetable).forEach(k => {
+        if (k.startsWith(teacherId + '_') && state.timetable[k]) placed++;
+      });
+      return { planned, placed, remaining: planned - placed };
+    }
+
+    // --- მთავარი ცხრილის რენდერი ---
+    function renderMasterGrid() {
+      const conflicts = detectConflicts();
+      const table = document.getElementById('master-grid-table');
+
+      let html = `<thead><tr class="bg-slate-100 text-xs font-bold text-slate-700">
+        <th rowspan="2" class="p-2 min-w-[160px]">მასწავლებელი</th>
+        <th rowspan="2" class="p-2 min-w-[160px]">საგანი</th>`;
+      DAYS.forEach(d => html += `<th colspan="${PERIODS.length}" class="p-1.5">${d}</th>`);
+      html += `</tr><tr class="bg-slate-50 text-xs text-slate-600">`;
+      DAYS.forEach(() => PERIODS.forEach(p => html += `<th class="p-1">${p}</th>`));
+      html += `</tr></thead><tbody>`;
+
+      state.teachers.forEach(t => {
+        const hrs = getTeacherRemainingHours(t.id);
+        const badgeColor = hrs.remaining > 0 ? 'bg-amber-100 text-amber-800' : (hrs.remaining === 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700');
+        const badgeText = hrs.remaining > 0 ? `დარჩა: ${hrs.remaining} სთ` : (hrs.remaining === 0 ? `✓ ${hrs.planned} სთ` : `ზედმეტი: +${Math.abs(hrs.remaining)}`);
+
+        t.subjects.forEach((sub, sIdx) => {
+          html += `<tr>`;
+          if (sIdx === 0) {
+            html += `<td rowspan="${t.subjects.length}" class="p-2 bg-slate-50 font-semibold text-sm text-left align-top">
+              <div>${t.name}</div>
+              <span class="inline-block mt-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeColor}">${badgeText}</span>
+            </td>`;
+          }
+          html += `<td class="p-2 text-xs text-left bg-white font-medium">${sub}</td>`;
+
+          DAYS.forEach((d, dIdx) => {
+            PERIODS.forEach(p => {
+              const key = `${t.id}_${sub}_${dIdx}_${p}`;
+              const val = state.timetable[key] || '';
+              const isConstrained = !!state.constraints[`${t.id}_${dIdx}_${p}`];
+              const isConflict = conflicts.has(key);
+              const isComplex = state.complexes.some(c => c.name === val);
+
+              let cls = 'grid-cell ';
+              if (currentRole !== 'admin') cls += 'readonly-cell ';
+              if (isConflict) cls += 'cell-conflict ';
+              else if (isConstrained && !val) cls += 'cell-constraint ';
+              else if (isComplex) cls += 'cell-complex ';
+
+              html += `<td class="${cls}" onclick="onGridCellClick('${t.id}', '${escapeQuotes(sub)}', ${dIdx}, ${p})">
+                ${val || (isConstrained ? '×' : '')}
+              </td>`;
+            });
+          });
+          html += `</tr>`;
+        });
+      });
+
+      html += `</tbody>`;
+      table.innerHTML = html;
+    }
+
+    function escapeQuotes(str) {
+      return String(str).replace(/'/g, "\\'");
+    }
+
+    function toggleConstraintMode() {
+      constraintMode = !constraintMode;
+      const btn = document.getElementById('constraint-mode-btn');
+      btn.textContent = constraintMode ? '🚫 შეზღუდვების მონიშვნა: ჩართულია' : '🚫 შეზღუდვების მონიშვნა: გამორთულია';
+      btn.className = constraintMode
+        ? 'admin-only px-3 py-1.5 rounded-lg border border-red-400 bg-red-50 text-xs font-semibold text-red-700'
+        : 'admin-only px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700';
+    }
+
+    function onGridCellClick(teacherId, subject, dIdx, period) {
+      if (currentRole !== 'admin') return;
+      if (constraintMode) {
+        const ck = `${teacherId}_${dIdx}_${period}`;
+        if (state.constraints[ck]) delete state.constraints[ck];
+        else state.constraints[ck] = true;
+        saveLocalState();
+        renderMasterGrid();
+        return;
+      }
+
+      editingCell = { teacherId, subject, dIdx, period };
+      const t = state.teachers.find(x => x.id === teacherId);
+      document.getElementById('cell-modal-title').textContent = `${t ? t.name : ''} — ${subject}`;
+      document.getElementById('cell-modal-subtitle').textContent = `${DAYS[dIdx]}, მე-${period} გაკვეთილი`;
+
+      const sel = document.getElementById('cell-modal-select');
+      const key = `${teacherId}_${subject}_${dIdx}_${period}`;
+      const cur = state.timetable[key] || '';
+      let opts = `<option value="">— ცარიელი —</option>`;
+      state.classes.forEach(c => opts += `<option value="${c}" ${cur === c ? 'selected' : ''}>${c} კლასი</option>`);
+      state.complexes.forEach(cx => opts += `<option value="${cx.name}" ${cur === cx.name ? 'selected' : ''}>${cx.name}</option>`);
+      sel.innerHTML = opts;
+
+      document.getElementById('cell-modal').classList.remove('hidden');
+    }
+
+    function closeCellModal() {
+      document.getElementById('cell-modal').classList.add('hidden');
+      editingCell = null;
+    }
+
+    function saveCellModal() {
+      if (!editingCell) return;
+      pushHistory();
+      const val = document.getElementById('cell-modal-select').value;
+      const key = `${editingCell.teacherId}_${editingCell.subject}_${editingCell.dIdx}_${editingCell.period}`;
+      if (val) state.timetable[key] = val;
+      else delete state.timetable[key];
+      closeCellModal();
+      saveLocalState();
+      renderAll();
+    }
+
+    // --- ავტომატური გენერაცია ---
+    function generateTimetable() {
+      if (currentRole !== 'admin') return;
+      pushHistory();
+      state.timetable = {};
+
+      const tasks = [];
+      state.workload.forEach(w => {
+        for (let i = 0; i < w.hours; i++) {
+          tasks.push({ teacherId: w.teacherId, subject: w.subject, target: w.target });
+        }
+      });
+
+      tasks.sort((a, b) => {
+        const aCx = state.complexes.some(c => c.name === a.target) ? 1 : 0;
+        const bCx = state.complexes.some(c => c.name === b.target) ? 1 : 0;
+        return bCx - aCx;
+      });
+
+      tasks.forEach(task => {
+        let placed = false;
+        for (let p = 1; p <= 7 && !placed; p++) {
+          for (let d = 0; d < 5 && !placed; d++) {
+            const key = `${task.teacherId}_${task.subject}_${d}_${p}`;
+            if (state.timetable[key]) continue;
+            if (state.constraints[`${task.teacherId}_${d}_${p}`]) continue;
+
+            const tBusy = Object.keys(state.timetable).some(k => k.startsWith(`${task.teacherId}_`) && k.endsWith(`_${d}_${p}`));
+            if (tBusy) continue;
+
+            const needClasses = getConstituentClasses(task.target);
+            const cBusy = Object.keys(state.timetable).some(k => {
+              if (!k.endsWith(`_${d}_${p}`)) return false;
+              const existingClasses = getConstituentClasses(state.timetable[k]);
+              return needClasses.some(nc => existingClasses.includes(nc));
+            });
+            if (cBusy) continue;
+
+            state.timetable[key] = task.target;
+            placed = true;
+          }
+        }
+      });
+
+      saveLocalState();
+      renderAll();
+      showToast('ცხრილი დაგენერირდა!');
+    }
+
+    // --- კლასების ხედი ---
+    function renderClassesView(containerId) {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      let html = '';
+
+      state.classes.forEach(cls => {
+        html += `<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="bg-indigo-600 text-white px-4 py-2 font-bold">${cls} კლასი</div>
+          <table class="grid-table w-full text-xs">
+            <thead><tr class="bg-slate-50"><th class="p-1">#</th>`;
+        DAYS.forEach(d => html += `<th class="p-1">${d.slice(0, 3)}</th>`);
+        html += `</tr></thead><tbody>`;
+
+        PERIODS.forEach(p => {
+          html += `<tr><td class="font-bold bg-slate-50 p-1">${p}</td>`;
+          DAYS.forEach((d, dIdx) => {
+            const entries = [];
+            Object.keys(state.timetable).forEach(k => {
+              if (!k.endsWith(`_${dIdx}_${p}`)) return;
+              const val = state.timetable[k];
+              const classes = getConstituentClasses(val);
+              if (classes.includes(cls)) {
+                const parts = k.split('_');
+                entries.push(parts[1]);
+              }
+            });
+            html += `<td class="p-1 ${entries.length > 1 ? 'cell-conflict' : ''}">${entries.join(' / ')}</td>`;
+          });
+          html += `</tr>`;
+        });
+        html += `</tbody></table></div>`;
+      });
+
+      container.innerHTML = html;
+    }
+
+    function openFullscreenClasses() {
+      renderClassesView('fullscreen-classes-grid');
+      document.getElementById('fullscreen-modal').classList.remove('hidden');
+      try { document.documentElement.requestFullscreen(); } catch (e) {}
+    }
+
+    function closeFullscreenClasses() {
+      document.getElementById('fullscreen-modal').classList.add('hidden');
+      try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+    }
+
+    // --- მასწავლებლები ---
+    function addTeacher() {
+      const name = document.getElementById('new-teacher-name').value.trim();
+      const subs = document.getElementById('new-teacher-subjects').value.split(',').map(s => s.trim()).filter(Boolean);
+      if (!name || subs.length === 0) return showToast('შეავსეთ სახელი და საგნები');
+      state.teachers.push({ id: 't' + Date.now(), name, subjects: subs });
+      document.getElementById('new-teacher-name').value = '';
+      document.getElementById('new-teacher-subjects').value = '';
+      saveLocalState();
+      renderAll();
+    }
+
+    function renderTeachers() {
+      const el = document.getElementById('teachers-list');
+      el.innerHTML = state.teachers.map(t => `
+        <div class="p-3 rounded-lg border border-slate-200 flex items-center justify-between gap-2">
+          <div>
+            <div class="font-bold text-slate-900">${t.name}</div>
+            <div class="text-xs text-slate-500 mt-1">${t.subjects.join(' • ')}</div>
+          </div>
+          <button onclick="deleteTeacher('${t.id}')" class="text-xs text-red-600 hover:underline">წაშლა</button>
+        </div>
+      `).join('');
+    }
+
+    function deleteTeacher(id) {
+      state.teachers = state.teachers.filter(t => t.id !== id);
+      saveLocalState();
+      renderAll();
+    }
+
+    // --- კლასები და კლასკომპლექტები ---
+    function addClass() {
+      const name = document.getElementById('new-class-name').value.trim();
+      if (!name || state.classes.includes(name)) return;
+      state.classes.push(name);
+      document.getElementById('new-class-name').value = '';
+      saveLocalState();
+      renderAll();
+    }
+
+    function addComplex() {
+      const name = document.getElementById('new-complex-name').value.trim();
+      const checked = [...document.querySelectorAll('.cx-cb:checked')].map(c => c.value);
+      const mode = document.getElementById('new-complex-mode').value;
+      const subjects = document.getElementById('new-complex-subjects').value.split(',').map(s => s.trim()).filter(Boolean);
+      if (checked.length < 2) return showToast('აირჩიეთ მინიმუმ 2 კლასი');
+      state.complexes.push({
+        id: 'c' + Date.now(),
+        name: name || checked.join('+'),
+        classes: checked,
+        mode,
+        subjects
+      });
+      document.getElementById('new-complex-name').value = '';
+      document.getElementById('new-complex-subjects').value = '';
+      saveLocalState();
+      renderAll();
+    }
+
+    function renderComplexes() {
+      document.getElementById('classes-chips').innerHTML = state.classes.map(c => `<span class="px-2 py-1 bg-slate-100 rounded text-xs font-semibold">${c}</span>`).join('');
+      document.getElementById('complex-classes-checkboxes').innerHTML = state.classes.map(c => `
+        <label class="flex items-center gap-1 text-xs border px-2 py-1 rounded cursor-pointer">
+          <input type="checkbox" class="cx-cb" value="${c}" /> ${c}
+        </label>`).join('');
+
+      document.getElementById('complexes-list').innerHTML = state.complexes.map(cx => `
+        <div class="p-3 rounded-lg border border-slate-200 flex items-center justify-between">
+          <div>
+            <div class="font-bold text-slate-900">${cx.name}</div>
+            <div class="text-xs text-slate-500">კლასები: ${cx.classes.join(', ')} | რეჟიმი: ${cx.mode === 'all' ? 'ყველა საგანი' : cx.mode === 'only' ? 'მხოლოდ: ' + cx.subjects.join(', ') : 'გარდა: ' + cx.subjects.join(', ')}</div>
+          </div>
+          <button onclick="deleteComplex('${cx.id}')" class="text-xs text-red-600 hover:underline">წაშლა</button>
+        </div>`).join('');
+    }
+
+    function deleteComplex(id) {
+      state.complexes = state.complexes.filter(c => c.id !== id);
+      saveLocalState();
+      renderAll();
+    }
+
+    // --- დატვირთვა ---
+    function updateWorkloadDropdowns() {
+      const tSel = document.getElementById('wl-teacher');
+      tSel.innerHTML = state.teachers.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+      updateWorkloadSubjects();
+      const targetSel = document.getElementById('wl-target');
+      targetSel.innerHTML = state.classes.map(c => `<option value="${c}">${c} კლასი</option>`).join('') +
+        state.complexes.map(cx => `<option value="${cx.name}">${cx.name}</option>`).join('');
+    }
+
+    function updateWorkloadSubjects() {
+      const tid = document.getElementById('wl-teacher').value;
+      const t = state.teachers.find(x => x.id === tid);
+      document.getElementById('wl-subject').innerHTML = t ? t.subjects.map(s => `<option value="${s}">${s}</option>`).join('') : '';
+    }
+
+    function addWorkload() {
+      const teacherId = document.getElementById('wl-teacher').value;
+      const subject = document.getElementById('wl-subject').value;
+      const target = document.getElementById('wl-target').value;
+      const hours = Number(document.getElementById('wl-hours').value || 1);
+      state.workload.push({ id: 'w' + Date.now(), teacherId, subject, target, hours });
+      saveLocalState();
+      renderAll();
+    }
+
+    function changeWorkloadHours(id, delta) {
+      const w = state.workload.find(x => x.id === id);
+      if (!w) return;
+      w.hours = Math.max(1, Math.min(10, Number(w.hours) + delta));
+      saveLocalState();
+      renderAll();
+    }
+
+    function deleteWorkload(id) {
+      state.workload = state.workload.filter(w => w.id !== id);
+      saveLocalState();
+      renderAll();
+    }
+
+    function renderWorkload() {
+      const tbody = document.getElementById('workload-tbody');
+      tbody.innerHTML = state.workload.map(w => {
+        const t = state.teachers.find(x => x.id === w.teacherId);
+        return `<tr class="border-b">
+          <td class="p-2.5">${t ? t.name : ''}</td>
+          <td class="p-2.5">${w.subject}</td>
+          <td class="p-2.5">${w.target}</td>
+          <td class="p-2.5">
+            <div class="flex items-center gap-2">
+              <button onclick="changeWorkloadHours('${w.id}', -1)" class="w-6 h-6 bg-slate-200 rounded font-bold">-</button>
+              <span class="font-bold w-5 text-center">${w.hours}</span>
+              <button onclick="changeWorkloadHours('${w.id}', 1)" class="w-6 h-6 bg-slate-200 rounded font-bold">+</button>
+            </div>
+          </td>
+          <td class="p-2.5 text-right"><button onclick="deleteWorkload('${w.id}')" class="text-red-600 text-xs hover:underline">წაშლა</button></td>
+        </tr>`;
+      }).join('');
+    }
+
+    // --- პარალელური ჯგუფები ---
+    function updateParallelDropdowns() {
+      document.getElementById('par-class').innerHTML = state.classes.map(c => `<option value="${c}">${c} კლასი</option>`).join('');
+    }
+
+    function addParallelGroup() {
+      const className = document.getElementById('par-class').value;
+      const groupA = document.getElementById('par-group-a').value.trim();
+      const groupB = document.getElementById('par-group-b').value.trim();
+      const hours = Number(document.getElementById('par-hours').value || 1);
+      if (!groupA || !groupB) return showToast('შეავსეთ ორივე ჯგუფი');
+      state.parallel.push({ id: 'p' + Date.now(), className, groupA, groupB, hours });
+      saveLocalState();
+      renderParallel();
+    }
+
+    function renderParallel() {
+      document.getElementById('parallel-list').innerHTML = state.parallel.map(p => `
+        <div class="bg-amber-50 border border-amber-200 rounded-lg p-3 flex justify-between items-center text-sm">
+          <span><strong>${p.className} კლასი:</strong> ${p.groupA} / ${p.groupB} (${p.hours} სთ/კვირა)</span>
+          <button onclick="state.parallel=state.parallel.filter(x=>x.id!=='${p.id}');saveLocalState();renderParallel();" class="text-red-600 text-xs">წაშლა</button>
+        </div>`).join('');
+    }
+
+    // --- Excel CSV ექსპორტი ---
+    function exportCSV() {
+      const rows = [];
+      const header = ['მასწავლებელი', 'საგანი'];
+      DAYS.forEach(d => PERIODS.forEach(p => header.push(`${d} ${p}`)));
+      rows.push(header);
+      state.teachers.forEach(t => {
+        t.subjects.forEach(sub => {
+          const r = [t.name, sub];
+          DAYS.forEach((d, dIdx) => PERIODS.forEach(p => r.push(state.timetable[`${t.id}_${sub}_${dIdx}_${p}`] || '')));
+          rows.push(r);
+        });
+      });
+      const csv = '\uFEFF' + rows.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'sagakvetilo_cxrili.csv';
+      a.click();
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 3000);
+    }
+
+    function renderAll() {
+      renderMasterGrid();
+      renderTeachers();
+      renderComplexes();
+      renderWorkload();
+      renderParallel();
+    }
+  </script>
+</body>
+</html>
