@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>საგაკვეთილო ცხრილის გენერატორი — გუბის საჯარო სკოლა</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap');
     body {
@@ -258,6 +259,25 @@
 
     <!-- ტაბი 5: სასწავლო გეგმა (დატვირთვა) -->
     <section id="section-workload" class="tab-section hidden">
+      <!-- Excel-ით ატვირთვის პანელი -->
+      <div class="bg-indigo-50 border border-indigo-200 p-4 rounded-xl mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="font-bold text-indigo-900 text-sm">📥 მასწავლებლების დატვირთვის ატვირთვა Excel-ით</div>
+          <div class="text-xs text-indigo-700 mt-0.5">
+            ატვირთე .xlsx / .csv ფაილი — ერთი მასწავლებლის რამდენიმე საგანი (ცალკე სტრიქონებზე ან მძიმით გამოყოფილი) ავტომატურად გაერთიანდება.
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="downloadWorkloadTemplate()" class="px-3 py-2 rounded-lg bg-white border border-indigo-300 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition">
+            ⬇ შაბლონის ჩამოტვირთვა
+          </button>
+          <label class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer transition">
+            ⬆ Excel-ის ატვირთვა
+            <input type="file" id="excel-workload-input" accept=".xlsx,.xls,.csv" class="hidden" onchange="importWorkloadFromExcel(event)" />
+          </label>
+        </div>
+      </div>
+
       <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm mb-6">
         <h2 class="font-bold text-slate-900 mb-3">დატვირთვის დამატება</h2>
         <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
@@ -365,8 +385,8 @@
       parallel: [
         { id: 'p1', className: 'V', groupA: 'გერმანული ენა', groupB: 'რუსული ენა', hours: 2 }
       ],
-      constraints: {}, // key: teacherId_dayIdx_period => true
-      timetable: {}    // key: teacherId_subject_dayIdx_period => targetLabel
+      constraints: {},
+      timetable: {}
     };
 
     // --- ავტორიზაცია ---
@@ -969,6 +989,109 @@
           <td class="p-2.5 text-right"><button onclick="deleteWorkload('${w.id}')" class="text-red-600 text-xs hover:underline">წაშლა</button></td>
         </tr>`;
       }).join('');
+    }
+
+    // --- Excel შაბლონის ჩამოტვირთვა ---
+    function downloadWorkloadTemplate() {
+      const sampleData = [
+        ['მასწავლებელი', 'საგანი', 'კლასი / კომპლექტი', 'საათი'],
+        ['კოტე რამინაშვილი', 'მათემატიკა', 'V', 5],
+        ['კოტე რამინაშვილი', 'მათემატიკა', 'VI', 5],
+        ['კოტე რამინაშვილი', 'კომპიუტერული ტექნოლოგიები', 'V-VI (კომპ. ტექ)', 2],
+        ['ნინო ბერიძე', 'ქართული ენა და ლიტერატურა', 'I', 5]
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(sampleData);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'დატვირთვა');
+      XLSX.writeFile(wb, 'datvirtvis_shabloni.xlsx');
+    }
+
+    // --- Excel ფაილის ატვირთვა (მრავალსაგნიანი მასწავლებლების მხარდაჭერით) ---
+    function importWorkloadFromExcel(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+          if (!rows.length) {
+            showToast('ფაილი ცარიელია!');
+            return;
+          }
+
+          const replaceOld = confirm('გსურთ ძველი დატვირთვა ჩანაცვლდეს ატვირთული ფაილით?\n(OK = ჩანაცვლება, Cancel = არსებულზე დამატება)');
+          if (replaceOld) {
+            state.workload = [];
+          }
+
+          let addedCount = 0;
+
+          rows.forEach((row) => {
+            const keys = Object.keys(row);
+            const getVal = (patterns) => {
+              const k = keys.find(key => patterns.some(p => key.toLowerCase().includes(p)));
+              return k ? String(row[k]).trim() : '';
+            };
+
+            const teacherName = getVal(['მასწავლებელ', 'teacher', 'სახელი']);
+            const subjectRaw = getVal(['საგან', 'subject']);
+            const target = getVal(['კლას', 'კომპლექტ', 'class', 'target']);
+            const hoursRaw = getVal(['საათ', 'hour']);
+            const hours = Math.max(1, parseInt(hoursRaw, 10) || 1);
+
+            if (!teacherName || !subjectRaw || !target) return;
+
+            // ერთი მასწავლებელი — ერთი ჩანაწერი სიაში
+            let teacher = state.teachers.find(t => t.name.trim().toLowerCase() === teacherName.toLowerCase());
+            if (!teacher) {
+              teacher = {
+                id: 't' + Date.now() + Math.floor(Math.random() * 1000),
+                name: teacherName,
+                subjects: []
+              };
+              state.teachers.push(teacher);
+            }
+
+            // თუ კლასი ახალია (და არც კომპლექტია), დავამატოთ
+            const isComplex = state.complexes.some(c => c.name === target);
+            if (!isComplex && !state.classes.includes(target)) {
+              state.classes.push(target);
+            }
+
+            // საგნების გაყოფა მძიმით (თუ ერთ უჯრაში რამდენიმე საგანი წერია)
+            const subjectsList = subjectRaw.split(',').map(s => s.trim()).filter(Boolean);
+            subjectsList.forEach(subject => {
+              if (!teacher.subjects.includes(subject)) {
+                teacher.subjects.push(subject);
+              }
+              state.workload.push({
+                id: 'w' + Date.now() + Math.floor(Math.random() * 10000),
+                teacherId: teacher.id,
+                subject: subject,
+                target: target,
+                hours: hours
+              });
+              addedCount++;
+            });
+          });
+
+          saveLocalState();
+          renderAll();
+          updateWorkloadDropdowns();
+          showToast(`✅ აიტვირთა ${addedCount} ჩანაწერი! არ დაგავიწყდეს „შენახვა Sheet-ში“.`);
+        } catch (err) {
+          showToast('❌ ფაილის წაკითხვის შეცდომა: გადაამოწმე ფორმატი (.xlsx / .csv)');
+          console.error(err);
+        } finally {
+          event.target.value = '';
+        }
+      };
+      reader.readAsArrayBuffer(file);
     }
 
     // --- პარალელური ჯგუფები ---
